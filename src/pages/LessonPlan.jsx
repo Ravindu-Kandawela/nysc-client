@@ -53,6 +53,109 @@ export default function LessonPlan({ batchId }) {
   const [batchTtProgress, setBatchTtProgress] = useState({ current: 0, total: 0, currentName: '' });
   const cancelTtBatchRef = useRef(false);
 
+  // ── TVEC Accreditation Format T-1 & T-2 (Core Modules M01-M12) Modal States ──
+  const [tvecModalOpen, setTvecModalOpen] = useState(false);
+  const [tvecLoading, setTvecLoading] = useState(false);
+  const [tvecModules, setTvecModules] = useState([]);
+  const [selectedTvecCodes, setSelectedTvecCodes] = useState(new Set());
+  const [tvecPart, setTvecPart] = useState('both'); // 'both' | 't1' | 't2'
+  const [tvecDownloading, setTvecDownloading] = useState(false);
+  const [tvecProgress, setTvecProgress] = useState({ current: 0, total: 0, currentName: '' });
+  const cancelTvecBatchRef = useRef(false);
+
+  const openTvecModal = async () => {
+    setTvecModalOpen(true);
+    if (tvecModules.length > 0) return;
+    setTvecLoading(true);
+    try {
+      const data = await api.get(`/print/tvec-t1-t2-modules?batchId=${batchId || ''}`);
+      const list = data.modules || [];
+      setTvecModules(list);
+      setSelectedTvecCodes(new Set(list.map(m => m.code)));
+    } catch (e) {
+      console.error('Failed to load TVEC T-1 & T-2 modules:', e);
+    } finally {
+      setTvecLoading(false);
+    }
+  };
+
+  const toggleTvecCode = (code) => {
+    setSelectedTvecCodes(prev => {
+      const next = new Set(prev);
+      if (next.has(code)) next.delete(code);
+      else next.add(code);
+      return next;
+    });
+  };
+
+  const getFilteredTvecModules = () => {
+    return tvecModules.filter(m => selectedTvecCodes.has(m.code));
+  };
+
+  const triggerSingleTvecDownload = async (mObj, format = 'xlsx') => {
+    const tok = getToken() || '';
+    const url = `/api/print/tvec-t1-t2?batchId=${batchId || ''}&modules=${mObj.code}&part=${tvecPart}&format=${format}&download=1${tok ? `&token=${encodeURIComponent(tok)}` : ''}`;
+    const filename = format === 'xlsx'
+      ? (mObj.xlsxFilename || `T1 T2 - ${mObj.code} ${mObj.title}.xlsx`)
+      : (mObj.pdfFilename || `T1 T2 - ${mObj.code} ${mObj.title}.pdf`);
+    const response = await fetch(url, {
+      headers: tok ? { Authorization: `Bearer ${tok}` } : {}
+    });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const blob = await response.blob();
+    const blobUrl = window.URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = blobUrl;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => window.URL.revokeObjectURL(blobUrl), 4000);
+  };
+
+  const handleBatchDownloadTvecFiles = async (format = 'xlsx') => {
+    const modsToDownload = getFilteredTvecModules();
+    if (modsToDownload.length === 0) return;
+
+    cancelTvecBatchRef.current = false;
+    setTvecDownloading(true);
+    setTvecProgress({ current: 0, total: modsToDownload.length, currentName: '' });
+
+    try {
+      for (let i = 0; i < modsToDownload.length; i++) {
+        if (cancelTvecBatchRef.current) break;
+        const m = modsToDownload[i];
+        const cleanName = format === 'xlsx'
+          ? (m.xlsxFilename || `T1 T2 - ${m.code} ${m.title}.xlsx`)
+          : (m.pdfFilename || `T1 T2 - ${m.code} ${m.title}.pdf`);
+        setTvecProgress({ current: i + 1, total: modsToDownload.length, currentName: cleanName });
+        await triggerSingleTvecDownload(m, format);
+        if (i < modsToDownload.length - 1 && !cancelTvecBatchRef.current) {
+          await new Promise(r => setTimeout(r, 400));
+        }
+      }
+    } catch (e) {
+      alert('Batch TVEC T-1/T-2 download error: ' + (e.message || 'Failed'));
+    } finally {
+      setTvecDownloading(false);
+    }
+  };
+
+  const handleCombinedTvecView = (format = 'html', download = false) => {
+    const modsToInclude = getFilteredTvecModules();
+    if (modsToInclude.length === 0) return;
+    const tok = getToken() || '';
+    const params = new URLSearchParams({
+      batchId: String(batchId || ''),
+      modules: modsToInclude.map(m => m.code).join(','),
+      part: tvecPart,
+      format
+    });
+    if (download) params.set('download', '1');
+    if (tok) params.set('token', tok);
+    window.open(`/api/print/tvec-t1-t2?${params.toString()}`, '_blank');
+  };
+
   const openBatchTimetablesModal = async () => {
     if (!batchId) return;
     setBatchTimetableModalOpen(true);
@@ -400,6 +503,14 @@ export default function LessonPlan({ batchId }) {
             >
               <FolderDown className="w-3.5 h-3.5 text-emerald-400" /> Batch Timetables
             </button>
+            <button
+              type="button"
+              onClick={openTvecModal}
+              className="px-3 py-1.5 bg-indigo-700 hover:bg-indigo-800 text-white text-xs font-semibold transition-colors flex items-center gap-1.5"
+              title="TVEC Accreditation Format T-1 (Scheme of Training) & T-2 (Presentation) for M01–M12 (Reusable, No Fixed Dates)"
+            >
+              <Award className="w-3.5 h-3.5 text-amber-300" /> TVEC T-1 &amp; T-2
+            </button>
           </div>
 
           {/* Schedule Adjustment Actions */}
@@ -644,6 +755,29 @@ export default function LessonPlan({ batchId }) {
                     >
                       <Edit3 className="w-4 h-4" />
                     </button>
+
+                    {!String(mod.code || '').toUpperCase().startsWith('BM') && (
+                      <>
+                        <a
+                          href={`/api/print/tvec-t1-t2?batchId=${batchId}&modules=${mod.code}&format=html&token=${token}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          onClick={(e) => e.stopPropagation()}
+                          title={`Open TVEC Accreditation Format T-1 & T-2 for ${mod.code} (Reusable without exact dates)`}
+                          className="px-2 py-1 text-[11px] font-bold bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-md transition-colors"
+                        >
+                          T1 &amp; T2
+                        </a>
+                        <a
+                          href={`/api/print/tvec-t1-t2?batchId=${batchId}&modules=${mod.code}&format=xlsx&download=1&token=${token}`}
+                          onClick={(e) => e.stopPropagation()}
+                          title={`Download TVEC Format T-1 & T-2 Excel (.xlsx) for ${mod.code}`}
+                          className="px-2 py-1 text-[11px] font-bold bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 rounded-md transition-colors"
+                        >
+                          .XLSX
+                        </a>
+                      </>
+                    )}
 
                     <a
                       href={`/api/print/lesson-plan?batchId=${batchId}&moduleId=${mod.module_id}&format=html&token=${token}`}
@@ -1964,6 +2098,222 @@ export default function LessonPlan({ batchId }) {
                     <Download className="w-3.5 h-3.5" />
                   )}
                   1-Click Download {getFilteredTtMonths().length} Monthly PDFs
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ═══════════════════════════════════════════════════════════════
+          MODAL: TVEC ACCREDITATION FORMAT T-1 & T-2 (CORE MODULES M01–M12)
+          ═══════════════════════════════════════════════════════════════ */}
+      {tvecModalOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl border border-slate-200 shadow-2xl w-full max-w-3xl overflow-hidden flex flex-col max-h-[90vh]">
+            {/* Modal Header */}
+            <div className="px-5 py-4 bg-slate-900 text-white flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <Award className="w-5 h-5 text-amber-400" />
+                <div>
+                  <h3 className="text-sm font-bold">
+                    TVEC Accreditation Inspection Formats — T-1 &amp; T-2 (M01 – M12)
+                  </h3>
+                  <p className="text-[11px] text-slate-300">
+                    Reusable Scheme of Training (T-1) &amp; Lesson Presentation (T-2) · Relative Months &amp; Weeks (No Exact Dates) · Basic Modules Excluded
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => !tvecDownloading && setTvecModalOpen(false)}
+                className="text-slate-400 hover:text-white p-1 rounded-lg"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Modal Body */}
+            <div className="p-5 overflow-y-auto space-y-4 flex-1">
+              {tvecLoading ? (
+                <div className="py-12 text-center text-xs text-slate-500 flex flex-col items-center gap-2">
+                  <Loader2 className="w-6 h-6 animate-spin text-indigo-600" />
+                  Loading 12 Core Modules (M01–M12)...
+                </div>
+              ) : (
+                <>
+                  {/* Format Selection */}
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">
+                      1. Select TVEC Format Sheets to Include (Print / PDF)
+                    </label>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      {[
+                        { id: 'both', title: 'Both T-1 & T-2', sub: 'Scheme of Training + All Task Presentations' },
+                        { id: 't1', title: 'Only Format T-1', sub: 'Scheme of Training (1 Page per Module)' },
+                        { id: 't2', title: 'Only Format T-2', sub: 'B. Presentation (7-Step Lesson Plans)' }
+                      ].map(opt => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setTvecPart(opt.id)}
+                          className={`p-2.5 rounded-lg border text-left transition-all ${
+                            tvecPart === opt.id
+                              ? 'border-indigo-600 bg-indigo-50/70 ring-1 ring-indigo-600'
+                              : 'border-slate-200 hover:border-slate-300 bg-white'
+                          }`}
+                        >
+                          <div className="text-xs font-bold text-slate-900">{opt.title}</div>
+                          <div className="text-[11px] text-slate-500 mt-0.5">{opt.sub}</div>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Module Selection */}
+                  <div className="border border-slate-200 rounded-lg p-3 bg-slate-50/60 space-y-2">
+                    <div className="flex items-center justify-between pb-1.5 border-b border-slate-200">
+                      <span className="text-xs font-bold text-slate-700">
+                        2. Core Technical Subjects ({selectedTvecCodes.size} of {tvecModules.length} selected · Basic Modules BM01–BM04 excluded)
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedTvecCodes(new Set(tvecModules.map(m => m.code)))}
+                          className="text-[11px] font-semibold text-indigo-700 hover:underline"
+                        >
+                          Select All 12
+                        </button>
+                        <span className="text-slate-300">·</span>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedTvecCodes(new Set())}
+                          className="text-[11px] font-semibold text-slate-500 hover:underline"
+                        >
+                          Clear
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-60 overflow-y-auto pr-1">
+                      {tvecModules.map(m => {
+                        const checked = selectedTvecCodes.has(m.code);
+                        return (
+                          <div
+                            key={m.code}
+                            className={`flex items-center justify-between p-2 rounded-md border text-xs transition-colors ${
+                              checked ? 'bg-white border-indigo-500 text-slate-900' : 'bg-white/60 border-slate-200 text-slate-500'
+                            }`}
+                          >
+                            <label className="flex items-center gap-2 cursor-pointer min-w-0 flex-1">
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() => toggleTvecCode(m.code)}
+                                className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                              />
+                              <span className="font-bold text-indigo-900 shrink-0">{m.code}</span>
+                              <span className="truncate font-medium" title={m.title}>{m.title}</span>
+                            </label>
+                            <div className="flex items-center gap-1 shrink-0 ml-2">
+                              <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 font-semibold">
+                                {m.tasksCount} Tasks · {m.totalHours}h
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => triggerSingleTvecDownload(m, 'xlsx')}
+                                className="px-1.5 py-0.5 text-[10px] font-bold rounded bg-emerald-100 hover:bg-emerald-200 text-emerald-800"
+                                title={`Download ${m.xlsxFilename}`}
+                              >
+                                XLSX
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => triggerSingleTvecDownload(m, 'pdf')}
+                                className="px-1.5 py-0.5 text-[10px] font-bold rounded bg-slate-100 hover:bg-slate-200 text-slate-700"
+                                title={`Download ${m.pdfFilename}`}
+                              >
+                                PDF
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Progress bar during sequential download */}
+                  {tvecDownloading && (
+                    <div className="p-3 rounded-lg bg-indigo-50 border border-indigo-200 space-y-2">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-bold text-indigo-900 flex items-center gap-1.5">
+                          <Loader2 className="w-3.5 h-3.5 animate-spin text-indigo-700" />
+                          Downloading {tvecProgress.current} of {tvecProgress.total}...
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => { cancelTvecBatchRef.current = true; }}
+                          className="text-[11px] font-bold text-rose-700 hover:underline"
+                        >
+                          Stop
+                        </button>
+                      </div>
+                      <div className="text-[11px] text-indigo-800 truncate font-mono">
+                        {tvecProgress.currentName}
+                      </div>
+                      <div className="w-full h-1.5 bg-indigo-100 rounded-full overflow-hidden">
+                        <div
+                          className="h-full bg-indigo-600 transition-all duration-300"
+                          style={{ width: `${tvecProgress.total ? Math.round((tvecProgress.current / tvecProgress.total) * 100) : 0}%` }}
+                        />
+                      </div>
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+
+            {/* Modal Footer */}
+            <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => handleCombinedTvecView('html', false)}
+                disabled={tvecDownloading || getFilteredTvecModules().length === 0}
+                className="px-3 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50 transition-colors"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                Print Selected ({getFilteredTvecModules().length})
+              </button>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleCombinedTvecView('pdf', true)}
+                  disabled={tvecDownloading || getFilteredTvecModules().length === 0}
+                  className="px-3 py-2 rounded-lg border border-indigo-300 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50 transition-colors"
+                >
+                  <Layers className="w-3.5 h-3.5" />
+                  Combined PDF (1 File)
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleBatchDownloadTvecFiles('pdf')}
+                  disabled={tvecDownloading || getFilteredTvecModules().length === 0}
+                  className="px-3 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50 transition-colors"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  1-Click {getFilteredTvecModules().length} PDFs
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleBatchDownloadTvecFiles('xlsx')}
+                  disabled={tvecDownloading || getFilteredTvecModules().length === 0}
+                  className="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-1.5 shadow-xs disabled:opacity-50 transition-colors"
+                >
+                  <FolderDown className="w-3.5 h-3.5" />
+                  1-Click {getFilteredTvecModules().length} Excel (.xlsx)
                 </button>
               </div>
             </div>
