@@ -852,22 +852,52 @@ export default function LessonPlan({ batchId }) {
                 <button
                   type="button"
                   onClick={() => setWorkPlanPaper('a4')}
-                  className={`px-2.5 py-1 rounded-md transition-colors ${
+                  className={`px-2 py-1 rounded-md transition-colors ${
                     workPlanPaper === 'a4' ? 'bg-indigo-600 text-white' : 'text-slate-600 hover:text-slate-900'
                   }`}
-                  title="A4 Landscape with 20mm Left Gutter"
+                  title="A4 Landscape (1 Page)"
                 >
                   📄 A4
                 </button>
                 <button
                   type="button"
                   onClick={() => setWorkPlanPaper('legal')}
-                  className={`px-2.5 py-1 rounded-md transition-colors ${
+                  className={`px-2 py-1 rounded-md transition-colors ${
                     workPlanPaper === 'legal' ? 'bg-indigo-600 text-white' : 'text-slate-600 hover:text-slate-900'
                   }`}
-                  title="Legal Landscape with 20mm Left Gutter"
+                  title="Legal Landscape (1 Page)"
                 >
                   📏 Legal
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setWorkPlanPaper('legal4')}
+                  className={`px-2.5 py-1 rounded-md transition-colors ${
+                    workPlanPaper === 'legal4' ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                  title="2×2 Poster Puzzle (4 Legal Pages to tape together)"
+                >
+                  🧩 4 × Legal (2×2)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setWorkPlanPaper('a2')}
+                  className={`px-2.5 py-1 rounded-md transition-colors ${
+                    workPlanPaper === 'a2' ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                  title="A2 Landscape Wall Poster (594 × 420mm) — Single Large Sheet for Classroom Display"
+                >
+                  🖼️ A2 Poster
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setWorkPlanPaper('a1')}
+                  className={`px-2.5 py-1 rounded-md transition-colors ${
+                    workPlanPaper === 'a1' ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                  title="A1 Landscape Giant Wall Poster (841 × 594mm) — Ultra-Crisp Official Classroom Noticeboard Display"
+                >
+                  🏛️ A1 Poster
                 </button>
               </div>
 
@@ -877,7 +907,7 @@ export default function LessonPlan({ batchId }) {
                 rel="noreferrer"
                 className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold rounded-lg flex items-center gap-1.5 transition-colors"
               >
-                <Printer className="w-3.5 h-3.5" /> Print ({workPlanPaper.toUpperCase()})
+                <Printer className="w-3.5 h-3.5" /> Print {workPlanPaper === 'legal4' ? '(4 × Legal)' : `(${workPlanPaper.toUpperCase()})`}
               </a>
 
               <a
@@ -886,7 +916,7 @@ export default function LessonPlan({ batchId }) {
                 rel="noreferrer"
                 className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg flex items-center gap-1.5 transition-colors"
               >
-                <Download className="w-3.5 h-3.5" /> Download PDF ({workPlanPaper.toUpperCase()})
+                <Download className="w-3.5 h-3.5" /> PDF {workPlanPaper === 'legal4' ? '(4 × Legal)' : `(${workPlanPaper.toUpperCase()})`}
               </a>
             </div>
           </div>
