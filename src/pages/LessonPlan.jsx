@@ -10,7 +10,8 @@ import { api, getToken } from '../api';
 
 export default function LessonPlan({ batchId }) {
   const [activeTab, setActiveTab] = useState('modules'); // 'modules' | 'workplan' | 'schedule' | 'monthly'
-  const [workPlanPaper, setWorkPlanPaper] = useState('a4'); // 'a4' | 'legal'
+  const [workPlanPaper, setWorkPlanPaper] = useState('a4'); // 'a4' | 'legal' | 'legal4' | 'a2' | 'a1'
+  const [workPlanMode, setWorkPlanMode] = useState('progress'); // 'progress' | 'complete'
   const [ganttExpanded, setGanttExpanded] = useState({});
   const [ganttSubMode, setGanttSubMode] = useState('tasks'); // 'tasks' | 'sessions'
   const [loading, setLoading] = useState(true);
@@ -399,6 +400,17 @@ export default function LessonPlan({ batchId }) {
     setGanttExpanded(prev => ({ ...prev, [id]: !prev[id] }));
   };
 
+  const getWeekSpanLabel = (item) => {
+    const wkNums = Object.keys(item?.weeklyHours || {})
+      .filter(k => item.weeklyHours[k] && item.weeklyHours[k].planned > 0)
+      .map(Number)
+      .sort((a, b) => a - b);
+    if (!wkNums.length) return '-';
+    const first = wkNums[0];
+    const last = wkNums[wkNums.length - 1];
+    return first === last ? `W${first}` : `W${first} → W${last}`;
+  };
+
   // Filter modules
   const filteredModules = modules.filter(m => {
     if (selectedModuleId && m.module_id !== Number(selectedModuleId)) return false;
@@ -469,16 +481,25 @@ export default function LessonPlan({ batchId }) {
               <Download className="w-3.5 h-3.5 text-slate-500" /> PDF
             </a>
             <a
-              href={`/api/print/work-plan?batchId=${batchId}&paperSize=${workPlanPaper}&format=html&token=${token}`}
+              href={`/api/print/work-plan?batchId=${batchId}&paperSize=${workPlanPaper}&mode=progress&format=html&token=${token}`}
               target="_blank"
               rel="noreferrer"
               className="px-3 py-1.5 hover:bg-slate-50 text-slate-700 text-xs font-semibold transition-colors flex items-center gap-1.5"
-              title="Open Official Work Plan (Gantt Chart) Print Preview"
+              title="Open Ongoing Progress Work Plan (Gantt Chart) Print Preview"
             >
-              <BarChart3 className="w-3.5 h-3.5 text-slate-500" /> Work Plan
+              <BarChart3 className="w-3.5 h-3.5 text-slate-500" /> Work Plan (Progress)
             </a>
             <a
-              href={`/api/print/work-plan?batchId=${batchId}&paperSize=${workPlanPaper}&format=pdf&token=${token}`}
+              href={`/api/print/work-plan?batchId=${batchId}&paperSize=${workPlanPaper === 'a4' ? 'a1' : workPlanPaper}&mode=complete&format=html&token=${token}`}
+              target="_blank"
+              rel="noreferrer"
+              className="px-3 py-1.5 bg-purple-50 hover:bg-purple-100 text-purple-800 text-xs font-bold transition-colors flex items-center gap-1.5"
+              title="Open Complete Classroom Master Work Plan (Weeks Only — No Year or Month, A1/A2/A4/Legal)"
+            >
+              <BarChart3 className="w-3.5 h-3.5 text-purple-600" /> Complete Plan (Weeks Only)
+            </a>
+            <a
+              href={`/api/print/work-plan?batchId=${batchId}&paperSize=${workPlanPaper}&mode=${workPlanMode}&format=pdf&token=${token}`}
               target="_blank"
               rel="noreferrer"
               className="px-2.5 py-1.5 hover:bg-slate-50 text-slate-700 text-xs font-semibold transition-colors flex items-center gap-1"
@@ -925,20 +946,54 @@ export default function LessonPlan({ batchId }) {
           {/* Gantt Header & Print/PDF Controls */}
           <div className="p-4 border-b border-slate-200 bg-slate-50/70 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
             <div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <h3 className="font-bold text-slate-900 text-sm">
-                  Master Training Work Plan (Gantt Chart) — පුහුණු ක්‍රියාකාරී සැලැස්ම
+                  {workPlanMode === 'complete'
+                    ? 'Complete Course Master Work Plan (Classroom Wall Display — Weeks Only)'
+                    : 'Master Training Work Plan (Gantt Chart) — පුහුණු ක්‍රියාකාරී සැලැස්ම'}
                 </h3>
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                  100% Synced with Lesson Plan &amp; Timetable
+                <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                  workPlanMode === 'complete'
+                    ? 'bg-purple-50 text-purple-700 border-purple-200'
+                    : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                }`}>
+                  {workPlanMode === 'complete'
+                    ? 'Reusable Classroom Poster · Weeks W1–W' + ganttWeeks.length + ' Only (No Year/Month)'
+                    : '100% Synced with Lesson Plan & Timetable'}
                 </span>
               </div>
               <p className="text-xs text-slate-500 mt-0.5">
-                {modules.length} Modules · {ganttWeeks.length} Weeks ({totals.startDate || '-'} to {totals.endDate || '-'}) · Click any module row to expand its Tasks or Lesson Sessions
+                {workPlanMode === 'complete'
+                  ? `${modules.length} Modules · ${ganttWeeks.length} Training Weeks (W1 to W${ganttWeeks.length}) · ${totals.curriculumHours || 720} Total Hours · Ready for A1, A2, 4×Legal, Legal or A4 Classroom Display`
+                  : `${modules.length} Modules · ${ganttWeeks.length} Weeks (${totals.startDate || '-'} to ${totals.endDate || '-'}) · Click any module row to expand its Tasks or Lesson Sessions`}
               </p>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              {/* Mode Selector: Ongoing Progress vs Complete Classroom Plan (Weeks Only) */}
+              <div className="inline-flex items-center bg-white border border-slate-300 rounded-lg p-0.5 text-[11px] font-bold shadow-2xs">
+                <button
+                  type="button"
+                  onClick={() => setWorkPlanMode('progress')}
+                  className={`px-2.5 py-1 rounded-md transition-colors ${
+                    workPlanMode === 'progress' ? 'bg-blue-600 text-white shadow-2xs' : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                  title="Ongoing Batch Progression (Shows Calendar Months, Dates & Taught Progress)"
+                >
+                  📊 Ongoing Progress
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setWorkPlanMode('complete')}
+                  className={`px-2.5 py-1 rounded-md transition-colors ${
+                    workPlanMode === 'complete' ? 'bg-purple-700 text-white shadow-2xs' : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                  title="Complete Classroom Master Chart (Shows Weeks W1..W24 Only — No Year or Month)"
+                >
+                  🏛️ Complete Plan (Weeks Only)
+                </button>
+              </div>
+
               {/* Sub-row drilldown mode */}
               <div className="inline-flex items-center bg-white border border-slate-200 rounded-lg p-0.5 text-[11px] font-semibold">
                 <button
@@ -1036,21 +1091,21 @@ export default function LessonPlan({ batchId }) {
               </div>
 
               <a
-                href={`/api/print/work-plan?batchId=${batchId}&paperSize=${workPlanPaper}&format=html&token=${token}`}
+                href={`/api/print/work-plan?batchId=${batchId}&paperSize=${workPlanPaper}&mode=${workPlanMode}&format=html&token=${token}`}
                 target="_blank"
                 rel="noreferrer"
                 className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold rounded-lg flex items-center gap-1.5 transition-colors"
               >
-                <Printer className="w-3.5 h-3.5" /> Print {workPlanPaper === 'legal4' ? '(4 × Legal)' : `(${workPlanPaper.toUpperCase()})`}
+                <Printer className="w-3.5 h-3.5" /> Print {workPlanMode === 'complete' ? 'Complete ' : ''}{workPlanPaper === 'legal4' ? '(4 × Legal)' : `(${workPlanPaper.toUpperCase()})`}
               </a>
 
               <a
-                href={`/api/print/work-plan?batchId=${batchId}&paperSize=${workPlanPaper}&format=pdf&token=${token}`}
+                href={`/api/print/work-plan?batchId=${batchId}&paperSize=${workPlanPaper}&mode=${workPlanMode}&format=pdf&token=${token}`}
                 target="_blank"
                 rel="noreferrer"
                 className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg flex items-center gap-1.5 transition-colors"
               >
-                <Download className="w-3.5 h-3.5" /> PDF {workPlanPaper === 'legal4' ? '(4 × Legal)' : `(${workPlanPaper.toUpperCase()})`}
+                <Download className="w-3.5 h-3.5" /> PDF {workPlanMode === 'complete' ? 'Complete ' : ''}{workPlanPaper === 'legal4' ? '(4 × Legal)' : `(${workPlanPaper.toUpperCase()})`}
               </a>
             </div>
           </div>
@@ -1059,7 +1114,7 @@ export default function LessonPlan({ batchId }) {
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs border-collapse">
               <thead>
-                {/* Month Row */}
+                {/* Top Timeline Header Row */}
                 <tr className="bg-slate-900 text-white text-[11px] font-bold">
                   <th rowSpan={2} className="p-2.5 border border-slate-700 text-center w-10 sticky left-0 z-20 bg-slate-900">#</th>
                   <th rowSpan={2} className="p-2.5 border border-slate-700 min-w-[230px] sticky left-10 z-20 bg-slate-900">
@@ -1068,42 +1123,59 @@ export default function LessonPlan({ batchId }) {
                   <th rowSpan={2} className="p-2 border border-slate-700 text-center w-20">
                     Hours<br /><span className="text-[9px] font-normal text-slate-300">(T+P=Tot)</span>
                   </th>
-                  <th rowSpan={2} className="p-2 border border-slate-700 text-center w-16">
-                    Taught
-                  </th>
+                  {workPlanMode !== 'complete' && (
+                    <th rowSpan={2} className="p-2 border border-slate-700 text-center w-16">
+                      Taught
+                    </th>
+                  )}
                   <th rowSpan={2} className="p-2 border border-slate-700 text-center w-36">
-                    Start – End Date
+                    {workPlanMode === 'complete' ? 'Scheduled Weeks' : 'Start – End Date'}
                   </th>
                   <th rowSpan={2} className="p-2 border border-slate-700 text-center w-12">
                     Days
                   </th>
-                  {ganttMonths.map((gm) => (
+                  {workPlanMode === 'complete' ? (
                     <th
-                      key={gm.monthKey}
-                      colSpan={gm.weeksCount}
-                      className="p-2 border border-slate-700 text-center bg-slate-800 text-indigo-200 tracking-wide"
+                      colSpan={ganttWeeks.length || 1}
+                      className="p-2 border border-slate-700 text-center bg-slate-800 text-purple-200 tracking-wider uppercase"
                     >
-                      {gm.label} <span className="text-[10px] text-slate-400 font-normal">({gm.plannedHours}h)</span>
+                      WEEKLY TRAINING SCHEDULE — WEEKS W1 TO W{ganttWeeks.length} ({totals.curriculumHours || 720} HOURS)
                     </th>
-                  ))}
+                  ) : (
+                    ganttMonths.map((gm) => (
+                      <th
+                        key={gm.monthKey}
+                        colSpan={gm.weeksCount}
+                        className="p-2 border border-slate-700 text-center bg-slate-800 text-indigo-200 tracking-wide"
+                      >
+                        {gm.label} <span className="text-[10px] text-slate-400 font-normal">({gm.plannedHours}h)</span>
+                      </th>
+                    ))
+                  )}
                 </tr>
 
                 {/* Week Row */}
                 <tr className="bg-slate-100 text-slate-700 text-[10px] font-bold">
                   {ganttWeeks.map((w) => {
-                    const isCurrentWeek = todayYmd >= w.monday && todayYmd <= w.friday;
+                    const isCurrentWeek = workPlanMode !== 'complete' && todayYmd >= w.monday && todayYmd <= w.friday;
                     return (
                       <th
                         key={w.weekNo}
-                        title={`Week ${w.weekNo}: ${w.monday} to ${w.friday} (${w.plannedHours}h planned)`}
+                        title={
+                          workPlanMode === 'complete'
+                            ? `Week W${w.weekNo} (${w.plannedHours}h allocated)`
+                            : `Week ${w.weekNo}: ${w.monday} to ${w.friday} (${w.plannedHours}h planned)`
+                        }
                         className={`p-1.5 border border-slate-300 text-center min-w-[44px] ${
                           isCurrentWeek ? 'bg-amber-100 text-amber-900 ring-1 ring-amber-400' : ''
                         }`}
                       >
-                        <div>W{w.weekInMonth}</div>
-                        <div className="text-[9px] font-normal text-slate-500 whitespace-nowrap">
-                          {w.monday.slice(8, 10)}–{w.friday.slice(8, 10)}
-                        </div>
+                        <div>W{workPlanMode === 'complete' ? w.weekNo : w.weekInMonth}</div>
+                        {workPlanMode !== 'complete' && (
+                          <div className="text-[9px] font-normal text-slate-500 whitespace-nowrap">
+                            {w.monday.slice(8, 10)}–{w.friday.slice(8, 10)}
+                          </div>
+                        )}
                       </th>
                     );
                   })}
@@ -1141,7 +1213,7 @@ export default function LessonPlan({ batchId }) {
                                 {mod.unit_title || mod.title}
                               </div>
                               <div className="text-[10px] text-slate-500">
-                                {(mod.tasks || []).length} Tasks · {(mod.sessions || []).length} Sessions · {modPct}% Done
+                                {(mod.tasks || []).length} Tasks · {(mod.sessions || []).length} Sessions{workPlanMode !== 'complete' ? ` · ${modPct}% Done` : ''}
                               </div>
                             </div>
                           </div>
@@ -1150,43 +1222,53 @@ export default function LessonPlan({ batchId }) {
                           <span className="text-[10px] text-slate-500">{mod.theory_hours}+{mod.practical_hours}=</span>
                           <strong className="text-slate-900">{mod.total_hours}h</strong>
                         </td>
-                        <td className="p-2 border border-slate-200 text-center font-bold">
-                          <span className={
-                            mod.deliveredHours >= mod.plannedHours && mod.plannedHours > 0
-                              ? 'text-emerald-700'
-                              : mod.deliveredHours > 0
-                              ? 'text-amber-700'
-                              : 'text-slate-400'
-                          }>
-                            {mod.deliveredHours}h
-                          </span>
-                        </td>
+                        {workPlanMode !== 'complete' && (
+                          <td className="p-2 border border-slate-200 text-center font-bold">
+                            <span className={
+                              mod.deliveredHours >= mod.plannedHours && mod.plannedHours > 0
+                                ? 'text-emerald-700'
+                                : mod.deliveredHours > 0
+                                ? 'text-amber-700'
+                                : 'text-slate-400'
+                            }>
+                              {mod.deliveredHours}h
+                            </span>
+                          </td>
+                        )}
                         <td className="p-2 border border-slate-200 text-center text-[11px] font-mono text-slate-600 whitespace-nowrap">
-                          {mod.firstDate ? `${mod.firstDate.slice(5)} → ${mod.lastDate?.slice(5)}` : '-'}
+                          {workPlanMode === 'complete'
+                            ? getWeekSpanLabel(mod)
+                            : (mod.firstDate ? `${mod.firstDate.slice(5)} → ${mod.lastDate?.slice(5)}` : '-')}
                         </td>
                         <td className="p-2 border border-slate-200 text-center font-bold text-slate-700">
                           {mod.days || 0}
                         </td>
 
                         {/* Weekly Gantt Cells */}
-                        {ganttWeeks.map((w) => {
+                        {ganttWeeks.map((w, wIdx) => {
                           const cell = mod.weeklyHours && mod.weeklyHours[w.weekNo];
-                          const isMonthStart = w.weekInMonth === 1;
+                          const isDivider = workPlanMode === 'complete'
+                            ? (wIdx === 0 || (w.weekNo - 1) % 4 === 0)
+                            : (w.weekInMonth === 1);
                           if (!cell || !cell.planned) {
                             return (
                               <td
                                 key={w.weekNo}
-                                className={`p-1 border border-slate-200 ${isMonthStart ? 'border-l-2 border-l-slate-400' : ''}`}
+                                className={`p-1 border border-slate-200 ${isDivider ? 'border-l-2 border-l-slate-400' : ''}`}
                               />
                             );
                           }
-                          const isDone = cell.delivered >= cell.planned && cell.planned > 0;
-                          const isPartial = !isDone && cell.delivered > 0;
+                          const isDone = workPlanMode === 'complete' ? true : (cell.delivered >= cell.planned && cell.planned > 0);
+                          const isPartial = workPlanMode !== 'complete' && !isDone && cell.delivered > 0;
                           return (
                             <td
                               key={w.weekNo}
-                              className={`p-1 border border-slate-200 ${isMonthStart ? 'border-l-2 border-l-slate-400' : ''}`}
-                              title={`${mod.code} (${mod.unit_title || mod.title})\nWeek ${w.weekNo} (${w.monday} to ${w.friday})\nPlanned: ${cell.planned}h | Taught: ${cell.delivered}h`}
+                              className={`p-1 border border-slate-200 ${isDivider ? 'border-l-2 border-l-slate-400' : ''}`}
+                              title={
+                                workPlanMode === 'complete'
+                                  ? `${mod.code} (${mod.unit_title || mod.title})\nWeek W${w.weekNo}: ${cell.planned}h allocated`
+                                  : `${mod.code} (${mod.unit_title || mod.title})\nWeek ${w.weekNo} (${w.monday} to ${w.friday})\nPlanned: ${cell.planned}h | Taught: ${cell.delivered}h`
+                              }
                             >
                               <div
                                 className={`w-full h-7 rounded flex items-center justify-center text-[10px] font-extrabold shadow-2xs ${
@@ -1223,32 +1305,38 @@ export default function LessonPlan({ batchId }) {
                             <td className="p-1.5 border border-slate-200 text-center font-semibold text-slate-600">
                               {subHrs}h
                             </td>
-                            <td className="p-1.5 border border-slate-200 text-center text-emerald-700 font-semibold">
-                              {sub.deliveredHours || 0}h
-                            </td>
+                            {workPlanMode !== 'complete' && (
+                              <td className="p-1.5 border border-slate-200 text-center text-emerald-700 font-semibold">
+                                {sub.deliveredHours || 0}h
+                              </td>
+                            )}
                             <td className="p-1.5 border border-slate-200 text-center text-[10px] font-mono text-slate-500 whitespace-nowrap">
-                              {sub.firstDate ? `${sub.firstDate.slice(5)} → ${sub.lastDate?.slice(5)}` : '-'}
+                              {workPlanMode === 'complete'
+                                ? getWeekSpanLabel(sub)
+                                : (sub.firstDate ? `${sub.firstDate.slice(5)} → ${sub.lastDate?.slice(5)}` : '-')}
                             </td>
                             <td className="p-1.5 border border-slate-200 text-center text-slate-500">
                               {sub.days || 0}
                             </td>
-                            {ganttWeeks.map((w) => {
+                            {ganttWeeks.map((w, wIdx) => {
                               const sc = sub.weeklyHours && sub.weeklyHours[w.weekNo];
-                              const isMonthStart = w.weekInMonth === 1;
+                              const isDivider = workPlanMode === 'complete'
+                                ? (wIdx === 0 || (w.weekNo - 1) % 4 === 0)
+                                : (w.weekInMonth === 1);
                               if (!sc || !sc.planned) {
                                 return (
                                   <td
                                     key={w.weekNo}
-                                    className={`p-0.5 border border-slate-200 ${isMonthStart ? 'border-l-2 border-l-slate-300' : ''}`}
+                                    className={`p-0.5 border border-slate-200 ${isDivider ? 'border-l-2 border-l-slate-300' : ''}`}
                                   />
                                 );
                               }
-                              const isSubDone = sc.delivered >= sc.planned && sc.planned > 0;
+                              const isSubDone = workPlanMode === 'complete' ? true : (sc.delivered >= sc.planned && sc.planned > 0);
                               return (
                                 <td
                                   key={w.weekNo}
-                                  className={`p-0.5 border border-slate-200 ${isMonthStart ? 'border-l-2 border-l-slate-300' : ''}`}
-                                  title={`${subLabel} · Week ${w.weekNo}: ${sc.delivered}/${sc.planned}h`}
+                                  className={`p-0.5 border border-slate-200 ${isDivider ? 'border-l-2 border-l-slate-300' : ''}`}
+                                  title={`${subLabel} · Week W${w.weekNo}: ${sc.planned}h`}
                                 >
                                   <div
                                     className={`w-full h-5 rounded-sm flex items-center justify-center text-[9px] font-bold ${
@@ -1279,11 +1367,15 @@ export default function LessonPlan({ batchId }) {
                   <td className="p-2 border border-slate-300 text-center text-brand-700">
                     {totals.curriculumHours || 720}h
                   </td>
-                  <td className="p-2 border border-slate-300 text-center text-emerald-700">
-                    {totals.delivered || 0}h
-                  </td>
+                  {workPlanMode !== 'complete' && (
+                    <td className="p-2 border border-slate-300 text-center text-emerald-700">
+                      {totals.delivered || 0}h
+                    </td>
+                  )}
                   <td className="p-2 border border-slate-300 text-center text-[10px] font-mono">
-                    {totals.startDate || '-'} → {totals.endDate || '-'}
+                    {workPlanMode === 'complete'
+                      ? `W1 → W${ganttWeeks.length}`
+                      : `${totals.startDate || '-'} → ${totals.endDate || '-'}`}
                   </td>
                   <td className="p-2 border border-slate-300 text-center">
                     {totals.teachingDays || 0}
@@ -1300,19 +1392,27 @@ export default function LessonPlan({ batchId }) {
 
           {/* Gantt Legend Footer */}
           <div className="p-3 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-600">
-            <div className="flex flex-wrap items-center gap-4 font-semibold">
-              <span className="flex items-center gap-1.5">
-                <span className="w-3.5 h-3.5 rounded bg-emerald-600 inline-block" /> Completed / Taught Week
-              </span>
-              <span className="flex items-center gap-1.5">
-                <span className="w-3.5 h-3.5 rounded bg-amber-500 inline-block" /> In Progress (Partial)
-              </span>
-              <span className="flex items-center gap-1.5">
-                <span className="w-3.5 h-3.5 rounded bg-indigo-100 border border-indigo-300 inline-block" /> Planned Schedule (Synced with Timetable)
-              </span>
-            </div>
+            {workPlanMode === 'complete' ? (
+              <div className="flex flex-wrap items-center gap-4 font-semibold">
+                <span className="flex items-center gap-1.5">
+                  <span className="w-3.5 h-3.5 rounded bg-emerald-600 inline-block" /> Allocated Weekly Training Hours (Complete Master Classroom Chart — Weeks Only, No Year/Month)
+                </span>
+              </div>
+            ) : (
+              <div className="flex flex-wrap items-center gap-4 font-semibold">
+                <span className="flex items-center gap-1.5">
+                  <span className="w-3.5 h-3.5 rounded bg-emerald-600 inline-block" /> Completed / Taught Week
+                </span>
+                <span className="flex items-center gap-1.5">
+                  <span className="w-3.5 h-3.5 rounded bg-amber-500 inline-block" /> In Progress (Partial)
+                </span>
+                <span className="flex items-center gap-1.5">
+                  <span className="w-3.5 h-3.5 rounded bg-indigo-100 border border-indigo-300 inline-block" /> Planned Schedule (Synced with Timetable)
+                </span>
+              </div>
+            )}
             <div className="text-[11px] text-slate-500">
-              Both A4 &amp; Legal printouts include a <strong>20mm left binding/punch gutter</strong> for official NYSC file binders.
+              Available in <strong>A1 Poster</strong>, <strong>A2 Poster</strong>, <strong>4 × Legal (2×2)</strong>, <strong>Legal</strong>, and <strong>A4</strong> with a 20mm binding gutter.
             </div>
           </div>
         </div>
