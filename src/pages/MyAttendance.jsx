@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import {
   Clock, LogIn, LogOut, Save, Trash2, ChevronLeft, ChevronRight,
-  CalendarDays, CheckCircle2, AlertTriangle
+  CalendarDays, CheckCircle2, AlertTriangle, PlusCircle
 } from 'lucide-react';
 import { api, isAdminUser } from '../api';
 
@@ -29,8 +29,12 @@ const worked = (tin, tout) => {
   if (a === null || b === null || b <= a) return null;
   return Math.round(((b - a) / 60) * 10) / 10;
 };
-/** Report hours: actual if below 6.5, else 6.5 */
-const counted = (tin, tout) => {
+/** Report hours: manual_hours if set, else actual capped at 6.5h default */
+const counted = (tin, tout, manualHours) => {
+  if (manualHours !== '' && manualHours !== null && manualHours !== undefined) {
+    const num = Number(manualHours);
+    if (!Number.isNaN(num) && num >= 0) return Math.round(num * 10) / 10;
+  }
   const w = worked(tin, tout);
   return w === null ? null : Math.min(CAP, w);
 };
@@ -50,6 +54,13 @@ export default function MyAttendance() {
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState('');
   const [msg, setMsg] = useState(null);
+  const [manualEntry, setManualEntry] = useState({
+    date: localToday(),
+    time_in: '09:00',
+    time_out: '15:30',
+    manual_hours: '',
+    note: ''
+  });
 
   const flash = (type, text) => {
     setMsg({ type, text });
@@ -61,6 +72,14 @@ export default function MyAttendance() {
       const res = await api.get('/teacher-attendance/today');
       setToday(res.today);
       setTodayRec(res.record);
+      setManualEntry(prev => ({
+        ...prev,
+        date: prev.date || res.today.date,
+        time_in: res.record?.time_in || prev.time_in,
+        time_out: res.record?.time_out || prev.time_out,
+        manual_hours: res.record?.manual_hours ?? '',
+        note: res.record?.note || ''
+      }));
     } catch (e) {
       console.warn(e.message);
     }
@@ -129,12 +148,50 @@ export default function MyAttendance() {
     return {
       time_in: d ? d.time_in : (r?.time_in || ''),
       time_out: d ? d.time_out : (r?.time_out || ''),
+      manual_hours: d ? d.manual_hours : (r?.manual_hours ?? ''),
       note: d ? d.note : (r?.note || '')
     };
   };
 
   const setDraft = (date, patch) => {
     setDrafts(prev => ({ ...prev, [date]: { ...valueOf(date), ...patch } }));
+  };
+
+  const saveManualEntry = async (e) => {
+    e.preventDefault();
+    const { date, time_in, time_out, manual_hours, note } = manualEntry;
+    if (!date) {
+      flash('error', 'Please select a date');
+      return;
+    }
+    if (time_in && time_out && toMin(time_out) <= toMin(time_in)) {
+      flash('error', `${date}: Out time must be after In time`);
+      return;
+    }
+    if (!time_in && !time_out && (manual_hours === '' || manual_hours === null)) {
+      flash('error', 'Enter In/Out times or manual hours');
+      return;
+    }
+    setBusy('manual');
+    try {
+      const res = await api.put(`/teacher-attendance/${date}`, {
+        time_in: time_in || null,
+        time_out: time_out || null,
+        manual_hours: manual_hours === '' ? null : Number(manual_hours),
+        note
+      });
+      if (date === today.date) setTodayRec(res.record);
+      if (ymOf(date) === month) {
+        await loadMonth(month);
+      } else {
+        setMonth(ymOf(date));
+      }
+      flash('ok', `Saved attendance for ${date} (${res.record?.counted_hours ?? 0}h)`);
+    } catch (err) {
+      flash('error', err.message);
+    } finally {
+      setBusy('');
+    }
   };
 
   const saveDay = async (date) => {
@@ -145,7 +202,11 @@ export default function MyAttendance() {
     }
     setBusy(date);
     try {
-      const res = await api.put(`/teacher-attendance/${date}`, v);
+      const payload = {
+        ...v,
+        manual_hours: v.manual_hours === '' ? null : Number(v.manual_hours)
+      };
+      const res = await api.put(`/teacher-attendance/${date}`, payload);
       setRecords(prev => {
         const next = { ...prev };
         if (res.record) next[date] = res.record; else delete next[date];
@@ -189,7 +250,10 @@ export default function MyAttendance() {
       const v = drafts[date];
       if (v.time_in && v.time_out && toMin(v.time_out) <= toMin(v.time_in)) continue;
       try {
-        await api.put(`/teacher-attendance/${date}`, v);
+        await api.put(`/teacher-attendance/${date}`, {
+          ...v,
+          manual_hours: v.manual_hours === '' ? null : Number(v.manual_hours)
+        });
         ok++;
       } catch (e) { /* reported below */ }
     }
@@ -204,7 +268,7 @@ export default function MyAttendance() {
     days.forEach(d => {
       if (d.weekend || offDays[d.date] || records[d.date] || drafts[d.date]) return;
       if (d.date > today.date) return;
-      patch[d.date] = { time_in: '09:00', time_out: '15:30', note: '' };
+      patch[d.date] = { time_in: '09:00', time_out: '15:30', manual_hours: '', note: '' };
     });
     if (Object.keys(patch).length === 0) {
       flash('error', 'No empty teaching weekdays to fill');
@@ -219,11 +283,12 @@ export default function MyAttendance() {
     days.forEach(d => {
       if (offDays[d.date]) return;
       const v = valueOf(d.date);
-      const c = counted(v.time_in, v.time_out);
+      const c = counted(v.time_in, v.time_out, v.manual_hours);
+      const w = worked(v.time_in, v.time_out);
       if (c !== null) {
         daysMarked++;
         countedSum += c;
-        workedSum += worked(v.time_in, v.time_out);
+        workedSum += (w !== null ? w : c);
       }
     });
     return {
@@ -234,7 +299,8 @@ export default function MyAttendance() {
   }, [days, records, drafts, offDays]);
 
   const todayWorked = worked(todayRec?.time_in, todayRec?.time_out);
-  const todayCounted = counted(todayRec?.time_in, todayRec?.time_out);
+  const todayCounted = counted(todayRec?.time_in, todayRec?.time_out, todayRec?.manual_hours);
+  const manualAutoWorked = worked(manualEntry.time_in, manualEntry.time_out);
   const dirtyCount = Object.keys(drafts).length;
   const monthLabel = new Date(`${month}-01T00:00:00`).toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
 
@@ -244,7 +310,7 @@ export default function MyAttendance() {
         <h2 className="text-xl font-bold text-slate-900">My Attendance (In / Out)</h2>
         <p className="text-xs text-slate-500 mt-0.5">
           Instructor daily attendance. Used for <strong>ගත කළ කාලය</strong> and <strong>ගතවූ පැය ගණන</strong> in the monthly report
-          (hours above {CAP}h are shown as {CAP}h).
+          (defaults to {CAP}h/day max; enter Manual Hours to count more if needed).
         </p>
       </div>
 
@@ -278,8 +344,13 @@ export default function MyAttendance() {
                 <div className={`text-2xl font-black ${todayCounted !== null && todayCounted < CAP ? 'text-amber-600' : 'text-emerald-600'}`}>
                   {todayCounted !== null ? `${todayCounted}h` : '-'}
                 </div>
-                {todayWorked !== null && todayWorked > CAP && (
-                  <div className="text-[10px] text-slate-400">worked {todayWorked}h</div>
+                {todayWorked !== null && todayWorked > CAP && (todayRec?.manual_hours === null || todayRec?.manual_hours === undefined) && (
+                  <div className="text-[10px] text-slate-400">
+                    worked {todayWorked}h (default {CAP}h)
+                  </div>
+                )}
+                {todayRec?.manual_hours !== null && todayRec?.manual_hours !== undefined && (
+                  <div className="text-[10px] text-brand-600 font-semibold">manual override</div>
                 )}
               </div>
             </div>
@@ -302,6 +373,89 @@ export default function MyAttendance() {
           </div>
         </div>
       </div>
+
+      {/* Quick Manual Time Entry */}
+      <form onSubmit={saveManualEntry} className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-3">
+        <div className="flex items-center justify-between">
+          <div className="text-xs font-bold text-slate-800 uppercase tracking-wider flex items-center gap-1.5">
+            <PlusCircle className="w-4 h-4 text-brand-600" /> Add / Update Manual Attendance Time
+          </div>
+          <span className="text-[11px] text-slate-500">Defaults to {CAP}h max; enter Manual Hours to override (e.g. 7.5 or 8)</span>
+        </div>
+        <div className="grid grid-cols-2 sm:grid-cols-6 gap-3 items-end text-xs">
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-600 mb-1">Date</label>
+            <input
+              type="date"
+              value={manualEntry.date}
+              onChange={(e) => setManualEntry(prev => ({ ...prev, date: e.target.value }))}
+              className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 bg-white font-semibold"
+              required
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-600 mb-1">In Time</label>
+            <input
+              type="time"
+              value={manualEntry.time_in}
+              onChange={(e) => setManualEntry(prev => ({ ...prev, time_in: e.target.value }))}
+              className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 bg-white"
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-600 mb-1">Out Time</label>
+            <input
+              type="time"
+              value={manualEntry.time_out}
+              onChange={(e) => setManualEntry(prev => ({ ...prev, time_out: e.target.value }))}
+              className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 bg-white"
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+              Manual Hours
+              {manualAutoWorked !== null && manualAutoWorked > CAP && (
+                <button
+                  type="button"
+                  onClick={() => setManualEntry(prev => ({ ...prev, manual_hours: String(manualAutoWorked) }))}
+                  className="ml-1.5 text-[10px] text-brand-600 hover:underline font-bold"
+                >
+                  (use {manualAutoWorked}h)
+                </button>
+              )}
+            </label>
+            <input
+              type="number"
+              step="0.5"
+              min="0"
+              max="24"
+              value={manualEntry.manual_hours}
+              placeholder={manualAutoWorked !== null ? `Default: ${Math.min(CAP, manualAutoWorked)}h` : `Default ${CAP}h`}
+              onChange={(e) => setManualEntry(prev => ({ ...prev, manual_hours: e.target.value }))}
+              className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 bg-white font-semibold"
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-600 mb-1">Note</label>
+            <input
+              type="text"
+              value={manualEntry.note}
+              placeholder="Optional note"
+              onChange={(e) => setManualEntry(prev => ({ ...prev, note: e.target.value }))}
+              className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 bg-white"
+            />
+          </div>
+          <div>
+            <button
+              type="submit"
+              disabled={busy === 'manual'}
+              className="w-full px-3.5 py-2 bg-brand-600 hover:bg-brand-700 disabled:opacity-50 text-white text-xs font-bold rounded-lg flex items-center justify-center gap-1.5"
+            >
+              <Save className="w-3.5 h-3.5" /> {busy === 'manual' ? 'Saving...' : 'Save Time'}
+            </button>
+          </div>
+        </div>
+      </form>
 
       {/* Monthly manual entry */}
       <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-4">
@@ -359,11 +513,11 @@ export default function MyAttendance() {
             <div className="text-xl font-black text-slate-900">{totals.daysMarked}</div>
           </div>
           <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200">
-            <div className="text-[11px] font-bold text-emerald-700 uppercase">Report Hours (≤{CAP}/day)</div>
+            <div className="text-[11px] font-bold text-emerald-700 uppercase">Report Hours ({CAP}h default)</div>
             <div className="text-xl font-black text-emerald-700">{totals.counted}h</div>
           </div>
           <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
-            <div className="text-[11px] font-bold text-slate-500 uppercase">Actual Worked</div>
+            <div className="text-[11px] font-bold text-slate-500 uppercase">In–Out Worked</div>
             <div className="text-xl font-black text-slate-900">{totals.worked}h</div>
           </div>
         </div>
@@ -375,6 +529,7 @@ export default function MyAttendance() {
                 <th className="p-2">Date ({monthLabel})</th>
                 <th className="p-2">In</th>
                 <th className="p-2">Out</th>
+                <th className="p-2">Manual Hrs</th>
                 <th className="p-2">Note</th>
                 <th className="p-2 text-right">Report Hours</th>
                 <th className="p-2 text-right">Actions</th>
@@ -382,7 +537,7 @@ export default function MyAttendance() {
             </thead>
             <tbody className="divide-y divide-slate-100">
               {loading ? (
-                <tr><td colSpan={6} className="p-6 text-center text-slate-400">Loading...</td></tr>
+                <tr><td colSpan={7} className="p-6 text-center text-slate-400">Loading...</td></tr>
               ) : days.map(d => {
                 const off = offDays[d.date];
                 if (off) {
@@ -391,7 +546,7 @@ export default function MyAttendance() {
                       <td className="p-2 whitespace-nowrap font-bold">
                         {d.date} <span className="text-rose-400 font-normal">{WEEKDAYS[d.dow]}</span>
                       </td>
-                      <td colSpan={3} className="p-2">
+                      <td colSpan={4} className="p-2">
                         <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-rose-100 text-rose-800 border border-rose-200">
                           Holiday / Class Off: {off.name}
                         </span>
@@ -403,7 +558,7 @@ export default function MyAttendance() {
                 }
                 const v = valueOf(d.date);
                 const w = worked(v.time_in, v.time_out);
-                const c = counted(v.time_in, v.time_out);
+                const c = counted(v.time_in, v.time_out, v.manual_hours);
                 const dirty = !!drafts[d.date];
                 const invalid = v.time_in && v.time_out && w === null;
                 return (
@@ -429,6 +584,19 @@ export default function MyAttendance() {
                     </td>
                     <td className="p-2">
                       <input
+                        type="number"
+                        step="0.5"
+                        min="0"
+                        max="24"
+                        value={v.manual_hours}
+                        placeholder={w !== null ? String(Math.min(CAP, w)) : String(CAP)}
+                        onChange={(e) => setDraft(d.date, { manual_hours: e.target.value })}
+                        className="border border-slate-300 rounded-md px-1.5 py-0.5 text-xs bg-white w-20 font-semibold"
+                        title={`Default max ${CAP}h; enter more hours here if needed`}
+                      />
+                    </td>
+                    <td className="p-2">
+                      <input
                         type="text"
                         value={v.note}
                         placeholder="optional"
@@ -440,8 +608,8 @@ export default function MyAttendance() {
                       {invalid ? (
                         <span className="text-rose-600 font-bold">Out ≤ In</span>
                       ) : c !== null ? (
-                        <span className={`font-bold ${c < CAP ? 'text-amber-600' : 'text-emerald-700'}`}>
-                          {c}h{w > CAP && <span className="text-[10px] text-slate-400 font-normal"> ({w}h)</span>}
+                        <span className={`font-bold ${c < CAP ? 'text-amber-600' : c > CAP ? 'text-brand-700' : 'text-emerald-700'}`}>
+                          {c}h{w !== null && w !== c && <span className="text-[10px] text-slate-400 font-normal"> ({w}h)</span>}
                         </span>
                       ) : '-'}
                     </td>
